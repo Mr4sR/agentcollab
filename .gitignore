@@ -19,3 +19,6 @@ lockstate.json
 # Environment
 .env
 .env.local
+
+# Local deploy scratch (holds credentials fetched from the platform)
+.deploy/
