@@ -296,6 +296,39 @@ environment.
 
 ---
 
+## 7b. Deploy lewat Coolify (PaaS)
+
+Coolify memakai Traefik sendiri, jadi **jangan** memakai `docker-compose.yml`
+root: file itu menjalankan Caddy dan membuka port 80/443 yang bentrok dengan
+Traefik. Gunakan `docker-compose.coolify.yml`.
+
+Langkah:
+
+1. Di Coolify: **+ New → Public Repository**, masukkan
+   `https://github.com/<anda>/agentcollab`.
+2. Build strategy: **Compose**.
+3. **Base Directory**: `/`
+4. **Docker Compose Location**: `/docker-compose.coolify.yml`
+5. **Domains → Add domain**, pilih service `agentcollab`, isi
+   `https://collab.contoh.com:8080` (angka 8080 = port internal container).
+6. **Deploy**, lalu buka domain untuk menyelesaikan wizard.
+
+Coolify otomatis membuat `SERVICE_PASSWORD_64_POSTGRESDB`,
+`SERVICE_PASSWORD_REDISDB`, dan `SERVICE_URL_AGENTCOLLAB_8080`; compose sudah
+memasangnya ke `AC_DATABASE_URL`, `AC_REDIS_URL`, `AC_PUBLIC_URL`, dan
+`AC_CORS_ORIGINS`.
+
+Bila memakai hostname lain, timpa `AC_PUBLIC_URL` dan `AC_CORS_ORIGINS` di tab
+Environment Variables. Biarkan `AC_SECURE_COOKIES=true` karena TLS diakhiri
+Traefik.
+
+> **Penting soal build:** `frontend/dist` tidak di-commit (gitignored). Dockerfile
+> membangun dashboard di stage sendiri lalu menyalinnya dari stage itu. Jangan
+> menambahkan `COPY frontend/dist` — itulah penyebab deploy pertama gagal.
+> Job CI **Container build** menjaga agar kesalahan ini tidak terulang.
+
+---
+
 ## 8. Deploy ke produksi (VPS)
 
 Lihat `deployments/README.md` untuk detail. Ringkasnya:

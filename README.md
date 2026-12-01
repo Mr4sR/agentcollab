@@ -49,6 +49,13 @@ The wizard is the only way in while installation is incomplete; two browsers
 cannot both install because the state row is locked per session and the
 completion path re-checks that no administrator exists.
 
+### Deploying on Coolify or another PaaS
+
+Use `docker-compose.coolify.yml` (no Caddy, no published ports) and point the
+platform's proxy at the app's internal port 8080. The root `docker-compose.yml`
+is for self-hosting where Caddy owns ports 80/443. Details in
+`deployments/README.md`.
+
 ### Unattended installation
 
 ```bash

@@ -83,6 +83,25 @@ func TestEnvOverridesOverlay(t *testing.T) {
 	}
 }
 
+func TestCORSOriginsDropTrailingSlash(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("AC_DATA_DIR", dir)
+	t.Setenv("AC_CORS_ORIGINS", "https://app.example.com/, https://two.example.com ,")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"https://app.example.com", "https://two.example.com"}
+	if len(cfg.CORSOrigins) != len(want) {
+		t.Fatalf("got %v want %v", cfg.CORSOrigins, want)
+	}
+	for i, w := range want {
+		if cfg.CORSOrigins[i] != w {
+			t.Fatalf("origin %d = %q want %q", i, cfg.CORSOrigins[i], w)
+		}
+	}
+}
+
 func TestReadOverlayToleratesMissingFile(t *testing.T) {
 	ov, err := ReadOverlay(t.TempDir())
 	if err != nil || ov.DatabaseURL != "" {

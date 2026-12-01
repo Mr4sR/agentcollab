@@ -287,7 +287,7 @@ func subtleCompare(a, b string) bool {
 func (s *Server) cors(next http.Handler) http.Handler {
 	allowed := map[string]bool{}
 	for _, o := range s.deps.CORSOrigins {
-		allowed[o] = true
+		allowed[strings.TrimRight(o, "/")] = true
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := r.Header.Get("Origin")

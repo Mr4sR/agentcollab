@@ -165,11 +165,15 @@ func envDur(k string, def time.Duration) time.Duration {
 	return d
 }
 
+// splitList parses a comma-separated list of origins. A trailing slash is
+// stripped because browsers send Origin without one, so "https://app/" would
+// otherwise silently never match.
 func splitList(s string) []string {
 	parts := strings.Split(s, ",")
 	out := make([]string, 0, len(parts))
 	for _, p := range parts {
-		if p = strings.TrimSpace(p); p != "" {
+		p = strings.TrimRight(strings.TrimSpace(p), "/")
+		if p != "" {
 			out = append(out, p)
 		}
 	}

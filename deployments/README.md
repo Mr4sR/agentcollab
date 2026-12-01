@@ -1,5 +1,38 @@
 # Deployment
 
+## Coolify (PaaS)
+
+Coolify runs its own Traefik proxy, so use `docker-compose.coolify.yml`, **not**
+the root compose file: the root one starts Caddy and binds ports 80/443, which
+collides with Traefik on the same host.
+
+Create the resource as **Docker Compose** from the Git repository, then set:
+
+| Field | Value |
+| --- | --- |
+| Build strategy | Compose |
+| Base directory | `/` |
+| Docker Compose location | `/docker-compose.coolify.yml` |
+
+Add a domain for the **agentcollab** service at internal port `8080`
+(e.g. `https://collab.example.com:8080`). Coolify generates
+`SERVICE_PASSWORD_64_POSTGRESDB`, `SERVICE_PASSWORD_REDISDB` and
+`SERVICE_URL_AGENTCOLLAB_8080`; the compose file wires them into
+`AC_DATABASE_URL`, `AC_REDIS_URL`, `AC_PUBLIC_URL` and `AC_CORS_ORIGINS`.
+
+Override `AC_PUBLIC_URL` and `AC_CORS_ORIGINS` under Environment Variables if you
+use a different hostname, and keep `AC_SECURE_COOKIES=true` because Traefik
+terminates TLS. Trailing slashes are stripped automatically, so
+`https://collab.example.com/` is fine.
+
+First boot has no database rows, so open the generated domain and complete the
+installer. The PostgreSQL and Redis containers are not published; Coolify only
+routes the app's port 8080.
+
+**Build must not depend on committed artifacts.** `frontend/dist` is gitignored,
+so the Dockerfile builds the dashboard in its own stage and copies it from
+there. CI builds the image on every pull request for exactly this reason.
+
 ## Topology
 
 ```

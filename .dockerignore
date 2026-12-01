@@ -1,11 +1,26 @@
+# Never ship these into the build context.
 .git
+.github
 .tools
 bin
 data
 cookies.txt
 *.log
+.env
+.env.local
+*.key
+pyjar*.txt
+ws.id
+task.id
+lockstate.json
+
 frontend/node_modules
 frontend/dist
+frontend/.env
+frontend/.env.local
+
+# Documentation is not needed to build the binary.
 docs
 deployments
 *.md
+!PANDUAN.md
