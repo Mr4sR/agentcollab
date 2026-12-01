@@ -1,0 +1,21 @@
+# Build output
+bin/
+frontend/dist/
+frontend/build.log
+frontend/tsc.log
+frontend/node_modules/
+data/
+*.log
+
+# Local toolchain bootstrap and scratch state
+.tools/
+cookies.txt
+pyjar*.txt
+*.key
+ws.id
+task.id
+lockstate.json
+
+# Environment
+.env
+.env.local

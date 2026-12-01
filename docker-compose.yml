@@ -1,0 +1,117 @@
+# AgentCollab production stack.
+#
+#   cp .env.example .env && docker compose up -d
+#
+# Database and Redis ports are not published to the host: only Caddy is.
+name: agentcollab
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-agentcollab}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-agentcollab}
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks: [internal]
+    deploy:
+      resources:
+        limits: { cpus: "2.0", memory: 1g }
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --save
+      - "60 1000"
+      - --requirepass
+      - ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks: [internal]
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: 512m }
+
+  agentcollab:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    environment:
+      AC_DATABASE_URL: postgres://${POSTGRES_USER:-agentcollab}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-agentcollab}?sslmode=disable
+      AC_REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
+      AC_HTTP_ADDR: :8080
+      AC_PUBLIC_URL: ${AC_PUBLIC_URL:-http://localhost:8080}
+      AC_DATA_DIR: /app/data
+      AC_FRONTEND_DIR: /app/frontend/dist
+      AC_LOG_LEVEL: ${AC_LOG_LEVEL:-info}
+      AC_SECURE_COOKIES: ${AC_SECURE_COOKIES:-true}
+      AC_CORS_ORIGINS: ${AC_PUBLIC_URL:-http://localhost:8080}
+      AC_SETUP_AUTO: ${AC_SETUP_AUTO:-false}
+      AC_SETUP_ADMIN_NAME: ${AC_SETUP_ADMIN_NAME:-}
+      AC_SETUP_ADMIN_EMAIL: ${AC_SETUP_ADMIN_EMAIL:-}
+      AC_SETUP_ADMIN_USERNAME: ${AC_SETUP_ADMIN_USERNAME:-}
+      AC_SETUP_ADMIN_PASSWORD: ${AC_SETUP_ADMIN_PASSWORD:-}
+      AC_SETUP_ORG_NAME: ${AC_SETUP_ORG_NAME:-AgentCollab}
+      AC_SETUP_ORG_SLUG: ${AC_SETUP_ORG_SLUG:-agentcollab}
+    volumes:
+      # Holds config.json written by the installer when AC_DATABASE_URL is unset.
+      - app-data:/app/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/api/v1/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    networks: [internal]
+    deploy:
+      resources:
+        limits: { cpus: "2.0", memory: 1g }
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      agentcollab: { condition: service_started }
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      AC_DOMAIN: ${AC_DOMAIN:-localhost}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks: [internal, public]
+
+networks:
+  internal:
+    internal: true
+  public:
+
+volumes:
+  postgres-data:
+  redis-data:
+  app-data:
+  caddy-data:
+  caddy-config:

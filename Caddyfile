@@ -1,0 +1,53 @@
+# Caddy terminates TLS and proxies the whole application, including the MCP
+# streamable HTTP endpoint, which needs unbuffered streaming responses.
+
+{
+	email {$ACME_EMAIL:admin@example.com}
+}
+
+{$AC_DOMAIN:localhost} {
+	encode zstd gzip
+
+	# Security headers are also set by the application; Caddy adds HSTS at the
+	# edge where the TLS state is known.
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+	}
+
+	# MCP needs streaming: no buffering, no response timeout.
+	@mcp path /mcp /mcp/*
+	handle @mcp {
+		reverse_proxy agentcollab:8080 {
+			flush_interval -1
+			transport http {
+				read_timeout 0
+				write_timeout 0
+			}
+		}
+	}
+
+	# The event stream must stay open indefinitely.
+	@events path /api/v1/events/stream
+	handle @events {
+		reverse_proxy agentcollab:8080 {
+			flush_interval -1
+			transport http {
+				read_timeout 0
+				write_timeout 0
+			}
+		}
+	}
+
+	handle {
+		reverse_proxy agentcollab:8080 {
+			header_up X-Forwarded-Proto {scheme}
+			header_up X-Real-IP {remote_host}
+		}
+	}
+
+	log {
+		output stdout
+		format console
+	}
+}
