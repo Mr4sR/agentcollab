@@ -73,6 +73,16 @@ services:
       AC_DATA_DIR: /app/data
       AC_FRONTEND_DIR: /app/frontend/dist
       AC_LOG_LEVEL: ${AC_LOG_LEVEL:-info}
+      # Unattended installation. Compose passes only variables listed here, so
+      # every AC_SETUP_* key the binary reads must be forwarded explicitly.
+      # AC_SETUP_AUTO=true alone is enough: the rest is generated when empty.
+      AC_SETUP_AUTO: ${AC_SETUP_AUTO:-false}
+      AC_SETUP_ADMIN_NAME: ${AC_SETUP_ADMIN_NAME:-}
+      AC_SETUP_ADMIN_EMAIL: ${AC_SETUP_ADMIN_EMAIL:-}
+      AC_SETUP_ADMIN_USERNAME: ${AC_SETUP_ADMIN_USERNAME:-}
+      AC_SETUP_ADMIN_PASSWORD: ${AC_SETUP_ADMIN_PASSWORD:-}
+      AC_SETUP_ORG_NAME: ${AC_SETUP_ORG_NAME:-AgentCollab}
+      AC_SETUP_ORG_SLUG: ${AC_SETUP_ORG_SLUG:-agentcollab}
       # Presence of this variable is what makes Coolify publish a domain and
       # route it to port 8080 of this service.
       SERVICE_URL_AGENTCOLLAB_8080: /

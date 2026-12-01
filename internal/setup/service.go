@@ -470,9 +470,17 @@ func (s *Service) AutoInstall(ctx context.Context) (*CompleteResult, error) {
 	if email == "" {
 		email = defaultAdminEmail(host)
 	}
+	// A supplied password is used only when it satisfies the same rule as the
+	// wizard. An empty or too-short value is replaced by a generated one rather
+	// than failing the deploy: a stale environment value must not take the
+	// site down on first boot.
 	password := s.cfg.AutoAdminPass
 	generated := false
-	if password == "" {
+	if len(password) < minAdminPassword {
+		if password != "" {
+			s.log.Warn("AC_SETUP_ADMIN_PASSWORD is shorter than the minimum; generating one instead",
+				"minimum", minAdminPassword)
+		}
 		pw, err := generatedPassword()
 		if err != nil {
 			return nil, err
@@ -627,6 +635,10 @@ func (s *Service) UpdateSettings(ctx context.Context, p *auth.Principal, updates
 	return s.Settings(ctx)
 }
 
+// minAdminPassword is the minimum length for a human-chosen administrator
+// password. Generated passwords are longer than this.
+const minAdminPassword = 12
+
 // validEmail accepts local@domain.tld with a dot in the domain. It deliberately
 // does not require a TLD known to DNS, so reserved domains work as identifiers.
 func validEmail(email string) bool {
@@ -661,7 +673,7 @@ func validateComplete(in CompleteInput) error {
 			return apperr.Validation("username may contain lowercase letters, numbers, dot, dash and underscore")
 		}
 	}
-	if len(in.AdminPassword) < 12 {
+	if len(in.AdminPassword) < minAdminPassword {
 		return apperr.Validation("administrator password must be at least 12 characters")
 	}
 	if strings.TrimSpace(in.OrgName) == "" {

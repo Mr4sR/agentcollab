@@ -25,8 +25,27 @@ use a different hostname, and keep `AC_SECURE_COOKIES=true` because Traefik
 terminates TLS. Trailing slashes are stripped automatically, so
 `https://collab.example.com/` is fine.
 
-First boot has no database rows, so open the generated domain and complete the
-installer. The PostgreSQL and Redis containers are not published; Coolify only
+First boot: set `AC_SETUP_AUTO=true` under Environment Variables and the
+administrator is created automatically (see below). Without it, open the
+generated domain and complete the installer.
+
+### Automatic administrator on Coolify
+
+Compose passes a container only the variables its `environment:` lists, so the
+Coolify compose file forwards every `AC_SETUP_*` key explicitly. Set
+`AC_SETUP_AUTO=true` and deploy; the boot log then contains the credentials:
+
+```
+administrator credentials generated — sign in and change the password
+  username=admin email=admin@<host>.invalid password=<24 chars>
+  saved_to=/app/data/bootstrap-credentials.json
+```
+
+Retrieve them with `docker compose logs` (or the Coolify log view) and from
+`/app/data/bootstrap-credentials.json` inside the app volume. A password you set
+in `AC_SETUP_ADMIN_PASSWORD` is honoured only if it has at least 12 characters;
+a shorter or empty value is replaced by a generated one so a stale variable can
+never block the first boot. The PostgreSQL and Redis containers are not published; Coolify only
 routes the app's port 8080.
 
 **Build must not depend on committed artifacts.** `frontend/dist` is gitignored,

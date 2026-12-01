@@ -697,6 +697,27 @@ func TestAutoInstallAcceptsExplicitCredentials(t *testing.T) {
 	}
 }
 
+// TestAutoInstallGeneratesWhenSuppliedPasswordIsTooShort guards the upgrade path:
+// a stale environment value below the minimum must not abort the deploy.
+func TestAutoInstallGeneratesWhenSuppliedPasswordIsTooShort(t *testing.T) {
+	e := setupEnv(t)
+	e.setup = newSetupServiceWithDataDirAndCreds(e, t.TempDir(), "", "admin", "short")
+
+	res, err := e.setup.AutoInstall(e.ctx)
+	if err != nil {
+		t.Fatalf("auto install must not fail on a short password: %v", err)
+	}
+	if res.GeneratedPassword == "" {
+		t.Fatal("expected the short password to be replaced by a generated one")
+	}
+	if len(res.GeneratedPassword) < 12 {
+		t.Fatalf("generated password too short: %d", len(res.GeneratedPassword))
+	}
+	if _, _, _, err := e.auth.Login(e.ctx, "admin", "short", "", "", false); err == nil {
+		t.Fatal("the rejected short password must not authenticate")
+	}
+}
+
 func newSetupServiceWithDataDir(e *env, dataDir string) *setup.Service {
 	return newSetupServiceWithDataDirAndCreds(e, dataDir, "", "", "")
 }
