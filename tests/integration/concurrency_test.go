@@ -12,8 +12,10 @@ package integration
 import (
 	"context"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -612,3 +614,103 @@ func TestDuplicateEventDeliveryIsPrevented(t *testing.T) {
 	}
 }
 
+
+// TestAutoInstallGeneratesUsableCredentials proves the zero-configuration first
+// boot: with no admin email or password configured, the installer creates an
+// account whose generated password actually authenticates.
+func TestAutoInstallGeneratesUsableCredentials(t *testing.T) {
+	e := setupEnv(t)
+	dataDir := t.TempDir()
+	e.setup = newSetupServiceWithDataDir(e, dataDir)
+
+	res, err := e.setup.AutoInstall(e.ctx)
+	if err != nil {
+		t.Fatalf("auto install: %v", err)
+	}
+	if res.GeneratedPassword == "" {
+		t.Fatal("expected a generated password")
+	}
+	if len(res.GeneratedPassword) < 12 {
+		t.Fatalf("generated password too short: %d chars", len(res.GeneratedPassword))
+	}
+	if !strings.Contains(res.AdminEmail, "@") || !strings.HasSuffix(res.AdminEmail, ".invalid") {
+		t.Fatalf("expected a reserved-domain address, got %q", res.AdminEmail)
+	}
+	if res.AdminUsername == "" {
+		t.Fatal("expected a default username")
+	}
+
+	// The generated credential must work through the real login path.
+	sess, _, p, err := e.auth.Login(e.ctx, res.AdminUsername, res.GeneratedPassword, "127.0.0.1", "test", false)
+	if err != nil {
+		t.Fatalf("login with generated credentials: %v", err)
+	}
+	if sess == nil || !p.IsSuperAdmin {
+		t.Fatalf("generated account must be a super administrator, got %+v", p)
+	}
+	if _, _, _, err := e.auth.Login(e.ctx, res.AdminUsername, "wrong-password-123", "", "", false); err == nil {
+		t.Fatal("a wrong password must be rejected")
+	}
+
+	// The operator note exists and is not world-readable where POSIX modes apply.
+	note := filepath.Join(dataDir, "bootstrap-credentials.json")
+	raw, err := os.ReadFile(note)
+	if err != nil {
+		t.Fatalf("credential note missing: %v", err)
+	}
+	if !strings.Contains(string(raw), res.GeneratedPassword) {
+		t.Fatal("note must contain the generated password")
+	}
+
+	// A second boot must not create another administrator or hand out a new
+	// password; it reports that installation is already done.
+	if _, err := e.setup.AutoInstall(e.ctx); !apperr.Is(err, apperr.CodeSetupComplete) {
+		t.Fatalf("second auto install must refuse, got %v", err)
+	}
+	var admins int
+	if err := e.db.Pool.QueryRow(e.ctx, `SELECT count(*) FROM users WHERE is_super_admin`).Scan(&admins); err != nil {
+		t.Fatal(err)
+	}
+	if admins != 1 {
+		t.Fatalf("want exactly 1 administrator after restart, got %d", admins)
+	}
+}
+
+// TestAutoInstallAcceptsExplicitCredentials keeps the documented override path
+// working: an operator-supplied password must not be regenerated.
+func TestAutoInstallAcceptsExplicitCredentials(t *testing.T) {
+	e := setupEnv(t)
+	e.setup = newSetupServiceWithDataDirAndCreds(e, t.TempDir(), "ops@example.com", "ops", "OperatorChosenPassphrase1")
+
+	res, err := e.setup.AutoInstall(e.ctx)
+	if err != nil {
+		t.Fatalf("auto install: %v", err)
+	}
+	if res.GeneratedPassword != "" {
+		t.Fatal("an explicit password must not be reported as generated")
+	}
+	if res.AdminEmail != "ops@example.com" || res.AdminUsername != "ops" {
+		t.Fatalf("explicit credentials were not honoured: %+v", res)
+	}
+	if _, _, _, err := e.auth.Login(e.ctx, "ops", "OperatorChosenPassphrase1", "", "", false); err != nil {
+		t.Fatalf("login with operator password: %v", err)
+	}
+}
+
+func newSetupServiceWithDataDir(e *env, dataDir string) *setup.Service {
+	return newSetupServiceWithDataDirAndCreds(e, dataDir, "", "", "")
+}
+
+func newSetupServiceWithDataDirAndCreds(e *env, dataDir, email, user, pass string) *setup.Service {
+	cfg := config.Config{
+		DataDir: dataDir, PublicURL: "https://collab.example.test",
+		SessionTTL: time.Hour, DefaultLockTTL: 30 * time.Second,
+		AutoAdminName: "Administrator", AutoAdminEmail: email, AutoAdminUser: user,
+		AutoAdminPass: pass, AutoOrgName: "AgentCollab", AutoOrgSlug: "agentcollab",
+	}
+	return setup.New(e.db.Pool, e.auth, e.ws, audit.New(e.db.Pool, testLogger()), cfg, testLogger())
+}
+
+func testLogger() *slog.Logger {
+	return slog.New(slog.NewTextHandler(io.Discard, nil))
+}

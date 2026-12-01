@@ -56,19 +56,34 @@ platform's proxy at the app's internal port 8080. The root `docker-compose.yml`
 is for self-hosting where Caddy owns ports 80/443. Details in
 `deployments/README.md`.
 
-### Unattended installation
+### Zero-configuration first boot
+
+Set one variable and the first boot creates a working administrator:
 
 ```bash
-AC_SETUP_AUTO=true \
-AC_SETUP_ADMIN_EMAIL=ops@example.com \
-AC_SETUP_ADMIN_USERNAME=ops \
-AC_SETUP_ADMIN_PASSWORD='a-long-random-passphrase' \
-AC_SETUP_ORG_NAME='Acme' AC_SETUP_ORG_SLUG=acme \
-docker compose up -d
+AC_SETUP_AUTO=true docker compose up -d
 ```
 
-Automatic setup refuses to run when an administrator already exists, so
-restarts never reset credentials.
+Nothing else is required:
+
+- username defaults to `admin`
+- email defaults to `admin@<host>.invalid` (a reserved domain that can never
+  receive mail, only identify the account)
+- password is generated (24 characters, no ambiguous glyphs) and printed once in
+  the boot log, then written to `$AC_DATA_DIR/bootstrap-credentials.json` with
+  mode `0600`
+
+```bash
+docker compose logs agentcollab | grep "credentials generated"
+# {"level":"WARN","msg":"administrator credentials generated …",
+#  "username":"admin","email":"admin@…invalid","password":"…","login_url":"…"}
+```
+
+To choose the credentials yourself, set any of `AC_SETUP_ADMIN_USERNAME`,
+`AC_SETUP_ADMIN_EMAIL`, `AC_SETUP_ADMIN_PASSWORD` (12+ characters) — the rest is
+still generated. Installation never runs twice: a restart logs
+`automatic setup skipped: installation already completed` and the account is
+untouched.
 
 ### Headless CLI
 

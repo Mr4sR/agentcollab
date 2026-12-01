@@ -88,19 +88,49 @@ instalasi, yang muncul adalah **wizard instalasi**, bukan halaman login.
 > Bila nilai koneksi berubah, wizard menampilkan *restart required*. Jalankan
 > `docker compose restart agentcollab`, lalu lanjutkan.
 
-### Instalasi tanpa browser (unattended)
+### Instalasi otomatis tanpa mengisi apa pun (unattended)
+
+Cukup satu variabel, dan boot pertama langsung membuat akun administrator:
+
+```bash
+AC_SETUP_AUTO=true docker compose up -d
+```
+
+Yang terjadi otomatis:
+
+| Hal | Nilai bawaan |
+| --- | --- |
+| Username | `admin` |
+| Email | `admin@<host>.invalid` — domain reservasi, tidak bisa menerima email |
+| Password | 24 karakter acak tanpa huruf ambigu (`0/O/1/l/I`) |
+
+Password ditampilkan **sekali** di log boot dan ditulis ke
+`$AC_DATA_DIR/bootstrap-credentials.json` (mode 0600):
+
+```bash
+docker compose logs agentcollab | grep "credentials generated"
+# {"level":"WARN","msg":"administrator credentials generated …",
+#  "username":"admin","email":"admin@…invalid","password":"…","login_url":"…"}
+```
+
+Ambil password itu, login, lalu ganti melalui **Settings → Change password**.
+Setelah login pertama, hapus file tersebut.
+
+Ingin menentukan sendiri? Isi salah satu (sisanya tetap di-generate):
 
 ```bash
 AC_SETUP_AUTO=true \
-AC_SETUP_ADMIN_EMAIL=ops@contoh.com \
 AC_SETUP_ADMIN_USERNAME=ops \
+AC_SETUP_ADMIN_EMAIL=ops@contoh.com \
 AC_SETUP_ADMIN_PASSWORD='passphrase-panjang-acak' \
 AC_SETUP_ORG_NAME='Acme' AC_SETUP_ORG_SLUG=acme \
 docker compose up -d
 ```
 
-Instalasi otomatis menolak berjalan jika sudah ada administrator, jadi restart
-tidak pernah mereset kredensial.
+Instalasi hanya berjalan sekali. Restart akan mencatat
+`automatic setup skipped: installation already completed` dan **tidak** membuat
+admin baru atau mereset password. Bila Anda memakai platform (Coolify), pastikan
+`AC_SETUP_AUTO=true` ada di Environment Variables sebelum deploy pertama.
 
 ### CLI headless
 

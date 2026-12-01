@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -85,12 +87,28 @@ func runServer() error {
 	defer a.Close()
 	a.Run(ctx)
 
-	// Unattended installation from environment variables.
+	// Unattended installation. AC_SETUP_AUTO alone is enough: the installer
+	// generates an administrator password when none is supplied.
 	if cfg.AutoSetup {
-		if _, err := a.Setup.AutoInstall(ctx); err != nil {
+		res, err := a.Setup.AutoInstall(ctx)
+		switch {
+		case err != nil:
 			log.Warn("automatic setup skipped", "err", err)
-		} else {
-			log.Info("automatic installation completed")
+		default:
+			log.Info("automatic installation completed",
+				"admin_username", res.AdminUsername, "admin_email", res.AdminEmail,
+				"organization_id", res.OrgID, "workspace_id", res.WorkspaceID,
+				"mcp_endpoint", res.MCPEndpoint)
+			if res.GeneratedPassword != "" {
+				// Printed once, on the boot that created the account, and also
+				// written to $AC_DATA_DIR/bootstrap-credentials.json (0600).
+				log.Warn("administrator credentials generated — sign in and change the password",
+					"username", res.AdminUsername,
+					"email", res.AdminEmail,
+					"password", res.GeneratedPassword,
+					"login_url", strings.TrimRight(cfg.PublicURL, "/")+"/login",
+					"saved_to", filepath.Join(cfg.DataDir, "bootstrap-credentials.json"))
+			}
 		}
 	}
 

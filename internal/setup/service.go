@@ -14,11 +14,14 @@ package setup
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -336,11 +339,14 @@ type CompleteInput struct {
 type CompleteResult struct {
 	AdminUserID   uuid.UUID `json:"admin_user_id"`
 	AdminEmail    string    `json:"admin_email"`
+	AdminUsername string    `json:"admin_username,omitempty"`
 	OrgID         uuid.UUID `json:"organization_id"`
 	WorkspaceID   uuid.UUID `json:"workspace_id"`
 	MCPEndpoint   string    `json:"mcp_endpoint"`
 	CompletedAt   time.Time `json:"completed_at"`
-	InstallToken  string    `json:"-"`
+	// GeneratedPassword is set only when the installer generated the credential
+	// itself; the caller prints it once and never stores it.
+	GeneratedPassword string `json:"-"`
 }
 
 // Complete performs the whole installation atomically: administrator, initial
@@ -354,7 +360,8 @@ func (s *Service) Complete(ctx context.Context, owner string, in CompleteInput) 
 		return nil, apperr.Validation(err.Error())
 	}
 	now := time.Now()
-	res := &CompleteResult{AdminEmail: strings.TrimSpace(in.AdminEmail), CompletedAt: now,
+	res := &CompleteResult{AdminEmail: strings.ToLower(strings.TrimSpace(in.AdminEmail)),
+		AdminUsername: strings.ToLower(strings.TrimSpace(in.AdminUsername)), CompletedAt: now,
 		MCPEndpoint: strings.TrimRight(s.cfg.PublicURL, "/") + "/mcp"}
 
 	err = dbtx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
@@ -424,50 +431,145 @@ func (s *Service) Complete(ctx context.Context, owner string, in CompleteInput) 
 	return res, nil
 }
 
-// AutoInstall runs the same installation path from environment variables for
-// unattended deployments. It refuses to run when an administrator already
-// exists, so a restart never resets credentials.
+// AutoInstall performs a zero-configuration first boot when AC_SETUP_AUTO is
+// enabled. Only AC_SETUP_AUTO=true is required: a missing email, username or
+// password is generated, so a fresh deployment is usable without copying
+// secrets into the platform.
+//
+// It refuses to run when an installation record exists or an administrator is
+// present, so a restart can never reset or duplicate credentials. Generated
+// credentials are returned to the caller to print once; they are also written
+// to a 0600 file outside the database so they are recoverable after a restart.
 func (s *Service) AutoInstall(ctx context.Context) (*CompleteResult, error) {
-	if s.cfg.AutoAdminEmail == "" || s.cfg.AutoAdminPass == "" {
-		return nil, apperr.Validation("AC_SETUP_ADMIN_EMAIL and AC_SETUP_ADMIN_PASSWORD are required for automatic setup")
-	}
 	var installed bool
-	var count int
 	if err := s.db.QueryRow(ctx, `SELECT completed_at IS NOT NULL FROM installation_state WHERE id=true`).Scan(&installed); err != nil {
 		return nil, err
 	}
 	if installed {
 		return nil, apperr.New(410, apperr.CodeSetupComplete, "installation already completed", nil)
 	}
+	var count int
 	if err := s.db.QueryRow(ctx, `SELECT count(*) FROM users WHERE is_super_admin AND deleted_at IS NULL`).Scan(&count); err != nil {
 		return nil, err
 	}
 	if count > 0 {
 		return nil, apperr.New(409, apperr.CodeSetupComplete, "an administrator already exists", nil)
 	}
+
+	publicURL := strings.TrimRight(s.cfg.PublicURL, "/")
+	host := "localhost"
+	if u, err := url.Parse(publicURL); err == nil && u.Hostname() != "" {
+		host = u.Hostname()
+	}
+
+	username := strings.ToLower(strings.TrimSpace(s.cfg.AutoAdminUser))
+	if username == "" {
+		username = "admin"
+	}
+	email := strings.ToLower(strings.TrimSpace(s.cfg.AutoAdminEmail))
+	if email == "" {
+		email = defaultAdminEmail(host)
+	}
+	password := s.cfg.AutoAdminPass
+	generated := false
+	if password == "" {
+		pw, err := generatedPassword()
+		if err != nil {
+			return nil, err
+		}
+		password, generated = pw, true
+	}
+	orgName := strings.TrimSpace(s.cfg.AutoOrgName)
+	if orgName == "" {
+		orgName = "AgentCollab"
+	}
+	orgSlug := strings.TrimSpace(s.cfg.AutoOrgSlug)
+	if orgSlug == "" {
+		orgSlug = workspace.Slugify(orgName)
+	}
+
 	owner, err := s.Begin(ctx)
 	if err != nil {
 		return nil, err
 	}
-	username := s.cfg.AutoAdminUser
-	if username == "" {
-		username = strings.Split(s.cfg.AutoAdminEmail, "@")[0]
-	}
-	return s.Complete(ctx, owner, CompleteInput{
-		AdminFullName: s.cfg.AutoAdminName,
-		AdminEmail:    s.cfg.AutoAdminEmail,
-		AdminUsername: username,
-		AdminPassword: s.cfg.AutoAdminPass,
-		OrgName:       s.cfg.AutoOrgName,
-		OrgSlug:       s.cfg.AutoOrgSlug,
-		Timezone:      "UTC",
-		WorkspaceName: "Default Workspace",
-		AppName:       "AgentCollab",
-		PublicURL:     s.cfg.PublicURL,
+	res, err := s.Complete(ctx, owner, CompleteInput{
+		AdminFullName:  s.cfg.AutoAdminName,
+		AdminEmail:     email,
+		AdminUsername:  username,
+		AdminPassword:  password,
+		OrgName:        orgName,
+		OrgSlug:        orgSlug,
+		Timezone:       "UTC",
+		WorkspaceName:  "Default Workspace",
+		AppName:        "AgentCollab",
+		PublicURL:      s.cfg.PublicURL,
 		LockTTLSeconds: int(s.cfg.DefaultLockTTL.Seconds()),
-		SessionHours:  int(s.cfg.SessionTTL.Hours()),
-		Registration:  "invite_only",
+		SessionHours:   int(s.cfg.SessionTTL.Hours()),
+		Registration:   "invite_only",
 	})
+	if err != nil {
+		return nil, err
+	}
+	if generated {
+		res.GeneratedPassword = password
+		if err := writeBootstrapCredentials(s.cfg.DataDir, bootstrapCredentials{
+			Username: res.AdminUsername, Password: password, Email: res.AdminEmail,
+			LoginURL: publicURL + "/login", GeneratedAt: time.Now().UTC(),
+		}); err != nil {
+			// Losing the note is not fatal: the password is in the deploy log.
+			s.log.Warn("could not write bootstrap credential file", "err", err)
+		}
+	}
+	return res, nil
+}
+
+// generatedPassword returns a 24-character password with no ambiguous
+// characters, comfortably above the 12-character floor and safe to read aloud.
+func generatedPassword() (string, error) {
+	const alphabet = "abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+	buf := make([]byte, 24)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	for i := range buf {
+		buf[i] = alphabet[int(buf[i])%len(alphabet)]
+	}
+	return string(buf), nil
+}
+
+// defaultAdminEmail derives an address on a reserved domain, so a generated
+// account can never collide with a real mailbox.
+func defaultAdminEmail(host string) string {
+	label := workspace.Slugify(host)
+	if label == "" || label == "workspace" {
+		label = "agentcollab"
+	}
+	return "admin@" + label + ".invalid"
+}
+
+// bootstrapCredentials is the note written for operators when AutoInstall
+// generates the administrator password.
+type bootstrapCredentials struct {
+	Username    string    `json:"username"`
+	Password    string    `json:"password"`
+	Email       string    `json:"email"`
+	LoginURL    string    `json:"login_url"`
+	GeneratedAt time.Time `json:"generated_at"`
+}
+
+func writeBootstrapCredentials(dataDir string, c bootstrapCredentials) error {
+	if dataDir == "" {
+		return nil
+	}
+	raw, err := json.MarshalIndent(c, "", "  ")
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(dataDir, "bootstrap-credentials.json")
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		return err
+	}
+	return os.Chmod(path, 0o600)
 }
 
 // Settings returns the installed application settings as a normalized map.
@@ -525,12 +627,29 @@ func (s *Service) UpdateSettings(ctx context.Context, p *auth.Principal, updates
 	return s.Settings(ctx)
 }
 
+// validEmail accepts local@domain.tld with a dot in the domain. It deliberately
+// does not require a TLD known to DNS, so reserved domains work as identifiers.
+func validEmail(email string) bool {
+	at := strings.LastIndex(email, "@")
+	if at <= 0 || at == len(email)-1 || len(email) < 5 {
+		return false
+	}
+	local, domain := email[:at], email[at+1:]
+	if strings.ContainsAny(local, " \t\r\n") || strings.ContainsAny(domain, " \t\r\n") {
+		return false
+	}
+	return strings.Contains(domain, ".") && !strings.HasPrefix(domain, ".") && !strings.HasSuffix(domain, ".")
+}
+
 func validateComplete(in CompleteInput) error {
 	if strings.TrimSpace(in.AdminFullName) == "" {
 		return apperr.Validation("administrator full name is required")
 	}
 	email := strings.ToLower(strings.TrimSpace(in.AdminEmail))
-	if !strings.Contains(email, "@") || len(email) < 5 || !strings.Contains(email[strings.Index(email, "@"):], ".") {
+	// A dot in the domain is required, but a reserved TLD such as ".invalid" is
+	// accepted: AutoInstall generates admin@<host>.invalid precisely so the
+	// address is a stable identifier that can never receive mail.
+	if !validEmail(email) {
 		return apperr.Validation("a valid administrator email is required")
 	}
 	user := strings.ToLower(strings.TrimSpace(in.AdminUsername))

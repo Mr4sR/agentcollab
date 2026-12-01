@@ -22,3 +22,7 @@ lockstate.json
 
 # Local deploy scratch (holds credentials fetched from the platform)
 .deploy/
+
+# Generated on first boot by AC_SETUP_AUTO; contains the admin password
+data/**/bootstrap-credentials.json
+**/bootstrap-credentials.json
