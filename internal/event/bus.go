@@ -219,7 +219,7 @@ func (b *Bus) Recent(ctx context.Context, ws *uuid.UUID, limit int) ([]Event, er
 		return nil, err
 	}
 	defer rows.Close()
-	var out []Event
+	out := []Event{}
 	for rows.Next() {
 		var ev Event
 		var raw []byte

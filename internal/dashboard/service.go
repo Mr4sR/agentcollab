@@ -105,7 +105,15 @@ func (s *Service) Overview(ctx context.Context, p *auth.Principal) (*Overview, e
 	if err != nil {
 		return nil, err
 	}
-	out := &Overview{}
+	out := &Overview{
+		Activity:      []SeriesPoint{},
+		Completion:    []SeriesPoint{},
+		ConflictTrend: []SeriesPoint{},
+		ActiveAgents:  []agent.Agent{},
+		RecentLocks:   []locking.Lock{},
+		Conflicts:     []conflict.Conflict{},
+		Events:        []event.Event{},
+	}
 	if len(ids) == 0 {
 		out.Stats.AgentsByStatus = map[string]int{}
 		out.Health = s.health(ctx)

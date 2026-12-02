@@ -570,7 +570,7 @@ func (s *Service) List(ctx context.Context, f Filter) ([]*Task, int, error) {
 		return nil, 0, err
 	}
 	defer rows.Close()
-	var out []*Task
+	out := []*Task{}
 	for rows.Next() {
 		t, err := scanTask(rows)
 		if err != nil {
